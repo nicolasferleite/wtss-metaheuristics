@@ -1,13 +1,14 @@
+#include <chrono>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
-#include <chrono>
-#include <vector>
 #include <string>
-#include "graph.h"
-#include "decoder.h"
+#include <vector>
+
 #include "BRKGA.h"
 #include "MTRand.h"
+#include "decoder.h"
+#include "graph.h"
 
 int main(int argc, char* argv[]) {
     if (argc < 2) {
@@ -45,6 +46,14 @@ int main(int argc, char* argv[]) {
     MTRand rng(seed);
     BRKGA<WtssDecoder, MTRand> algorithm(n, p, pe, pm, rhoe, decoder, rng, K, MAX_THREADS);
 
+    // Avalia o cromossomo base com todas as chaves em 0.5 (referência determinística)
+    std::vector<double> baseChromosome(g.n, 0.5);
+    std::vector<int> baseSeed = decoder.decodeSeedSet(baseChromosome);
+    double baseCost = 0.0;
+    for (int u : baseSeed) {
+        baseCost += g.cost[u];
+    }
+
     double bestCost = algorithm.getBestFitness();
 
     for (unsigned gen = 0; gen < maxGenerations; ++gen) {
@@ -57,6 +66,12 @@ int main(int argc, char* argv[]) {
 
     std::vector<double> bestChromosome = algorithm.getBestChromosome();
     std::vector<int> bestSeed = decoder.decodeSeedSet(bestChromosome);
+
+    // Garante que uma solução pior que a referência 0.5 não seja mantida
+    if (baseCost < bestCost) {
+        bestSeed = std::move(baseSeed);
+        bestCost = baseCost;
+    }
 
     // Validação da solução final
     bool isFeasible = g.isFeasibleSeed(bestSeed);
@@ -77,6 +92,7 @@ int main(int argc, char* argv[]) {
     }
 
     std::cout << "Instancia: " << instancePath
+              << " | Base (0.5): " << baseCost
               << " | Melhor custo: " << verifiedCost
               << " | Tamanho conjunto alvo: " << bestSeed.size()
               << " | Total de vertices: " << g.n
