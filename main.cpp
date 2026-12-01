@@ -12,13 +12,14 @@
 
 int main(int argc, char* argv[]) {
     if (argc < 2) {
-        std::cout << "Uso: ./brkga <caminho_da_instancia> [seed] [max_geracoes]" << std::endl;
+        std::cout << "Uso: ./brkga <caminho_da_instancia> [seed] [max_geracoes] [max_sem_melhoria]" << std::endl;
         return 0;
     }
 
     std::string instancePath = argv[1];
     unsigned long seed = (argc >= 3) ? std::stoul(argv[2]) : 12345UL;
-    unsigned maxGenerations = (argc >= 4) ? static_cast<unsigned>(std::stoul(argv[3])) : 100;
+    unsigned maxGenerations = (argc >= 4) ? static_cast<unsigned>(std::stoul(argv[3])) : 1000;
+    unsigned maxNoImprove   = (argc >= 5) ? static_cast<unsigned>(std::stoul(argv[4])) : 300;
 
     auto startTime = std::chrono::steady_clock::now();
 
@@ -33,45 +34,42 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Parâmetros base do BRKGA (prontos para ajuste posterior com irace)
+    // Parâmetros do BRKGA para os resultados preliminares (TCC1)
     const unsigned n = static_cast<unsigned>(g.n);
-    const unsigned p = 100;        // tamanho da população
+    const unsigned p = 200;        // tamanho da população
     const double pe = 0.20;      // fração de elite
-    const double pm = 0.10;      // fração de mutantes
+    const double pm = 0.15;      // fração de mutantes
     const double rhoe = 0.70;    // probabilidade de herdar gene do pai elite
     const unsigned K = 1;        // número de populações independentes (ilhas)
-    const unsigned MAX_THREADS = 1;
+    const unsigned MAX_THREADS = 12;
 
     WtssDecoder decoder(g);
     MTRand rng(seed);
     BRKGA<WtssDecoder, MTRand> algorithm(n, p, pe, pm, rhoe, decoder, rng, K, MAX_THREADS);
 
-    // Avalia o cromossomo base com todas as chaves em 0.5 (referência determinística)
-    std::vector<double> baseChromosome(g.n, 0.5);
-    std::vector<int> baseSeed = decoder.decodeSeedSet(baseChromosome);
-    double baseCost = 0.0;
-    for (int u : baseSeed) {
-        baseCost += g.cost[u];
-    }
-
     double bestCost = algorithm.getBestFitness();
+    unsigned generationsWithoutImprove = 0;
+    unsigned executedGenerations = 0;
 
     for (unsigned gen = 0; gen < maxGenerations; ++gen) {
         algorithm.evolve();
+        executedGenerations++;
+
         double currentBest = algorithm.getBestFitness();
-        if (currentBest < bestCost) {
+        if (currentBest < bestCost - 1e-9) {
             bestCost = currentBest;
+            generationsWithoutImprove = 0;
+        } else {
+            generationsWithoutImprove++;
+        }
+
+        if (generationsWithoutImprove >= maxNoImprove) {
+            break;
         }
     }
 
     std::vector<double> bestChromosome = algorithm.getBestChromosome();
     std::vector<int> bestSeed = decoder.decodeSeedSet(bestChromosome);
-
-    // Garante que uma solução pior que a referência 0.5 não seja mantida
-    if (baseCost < bestCost) {
-        bestSeed = std::move(baseSeed);
-        bestCost = baseCost;
-    }
 
     // Validação da solução final
     bool isFeasible = g.isFeasibleSeed(bestSeed);
@@ -92,7 +90,6 @@ int main(int argc, char* argv[]) {
     }
 
     std::cout << "Instancia: " << instancePath
-              << " | Base (0.5): " << baseCost
               << " | Melhor custo: " << verifiedCost
               << " | Tamanho conjunto alvo: " << bestSeed.size()
               << " | Total de vertices: " << g.n
